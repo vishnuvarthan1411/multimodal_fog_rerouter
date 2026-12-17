@@ -23,3 +23,9 @@ def test_fog_off():
 
 def test_recovery_option_c():
     check(mock_risk.evaluate(request(flight="12:30", mode="METRO")), .03, "GREEN")
+
+def test_fog_on_metro_39():
+    check(mock_risk.evaluate(request(mode="METRO")), .39, "AMBER")
+
+def test_fog_on_later_flight_cab_06():
+    check(mock_risk.evaluate(request(flight="12:30", mode="CAB")), .06, "GREEN")

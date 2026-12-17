@@ -3,7 +3,7 @@
 ## 1. Local Verification Results
 
 - **Python syntax check** (`.\.venv\Scripts\python.exe -m py_compile backend\common.py backend\poller.py backend\api.py backend\mock_risk.py backend\engine.py`): **PASS** (exit code 0, no errors).
-- **Unit tests** (`.\.venv\Scripts\pytest.exe` on `tests/test_mock_risk.py`): **PASS** — `4 passed in 0.19s` (`test_healthy`, `test_fog_on`, `test_fog_off`, `test_recovery_option_c`).
+- **Unit tests** (`.\.venv\Scripts\python.exe -m pytest tests -q` on `tests/test_mock_risk.py`): **PASS** — `6 passed` (`test_healthy`, `test_fog_on`, `test_fog_off`, `test_recovery_option_c`, `test_fog_on_metro_39`, `test_fog_on_later_flight_cab_06`).
 - **SAM CLI check** (`sam --version`): **FAIL** — `sam` is not recognized / not installed on `PATH`.
 - **`sam validate --lint`**: **NOT RUN** (SAM CLI unavailable).
 - **`sam build`**: **NOT RUN** (SAM CLI unavailable).
@@ -86,3 +86,49 @@ All infrastructure is defined in `template.yaml` (SAM):
 - Live SNS email delivery and subscription confirmation
 - Live frontend requests against deployed HTTP API Gateway + CORS
 - Real Track 1 risk engine integration (`RISK_ENGINE_URL` != `mock`)
+
+## 8. Planned Test Plans (Planned — Not Run)
+
+> [!NOTE]
+> The test plans below are derived from `backend/poller.py`, `backend/common.py`, `backend/engine.py`, and `backend/api.py`. They are **planned and not run**.
+
+### 8.1 Visibility Parser & Fog Class Boundaries (`backend/poller.py`, `backend/common.py`) — Planned, Not Run
+
+- **METAR regex (`poller.VIS`)**: `(?:KT|MPS)(?:\s+\d{3}V\d{3})?\s+(CAVOK|\d{4})(?:NDV)?(?=\s|$)`
+  - Standard 4-digit visibility after `KT` or `MPS` wind (e.g. `08008KT 0120` → `120` m; `08008MPS 0450` → `450` m).
+  - Variable wind direction before visibility (e.g. `24006KT 210V270 0180` → `180` m).
+  - `NDV` suffix handling (e.g. `00000KT 0040NDV` → `40` m).
+  - `CAVOK` and `9999` mapping → both convert to `10000` m (`NONE`).
+  - Missing or unparseable visibility group (no `KT`/`MPS` prefix or no `CAVOK`/4-digit group) → raises `ValueError("no visibility group")`.
+- **Fog class boundary table (`common.fog_class(m)`)**:
+  - `None` → `UNKNOWN`
+  - `0` and `49` (`m < 50`) → `VERY_DENSE`
+  - `50` and `199` (`50 <= m < 200`) → `DENSE`
+  - `200` and `499` (`200 <= m < 500`) → `MODERATE`
+  - `500` and `999` (`500 <= m < 1000`) → `SHALLOW`
+  - `1000` and `10000` (`m >= 1000`) → `NONE`
+
+### 8.2 Alert State Machine Test Cases (`backend/common.py`, `backend/engine.py`) — Planned, Not Run
+
+Thresholds (`common.alert_level(p)`): `RED` if `p > 0.40`, `AMBER` if `p >= 0.15`, else `GREEN`.
+
+| Case | Input `p_miss` / Prior `last_alert` | Expected `trip["last_alert"]` & SNS Behavior |
+| :--- | :--- | :--- |
+| **GREEN** | `p_miss = 0.03` (or `0.1499`), any `last_alert` | `alert_level == "GREEN"`; resets `trip["last_alert"] = None`; no SNS publish |
+| **AMBER** | `p_miss = 0.15` or `0.39` (`0.40` boundary), any `last_alert` | `alert_level == "AMBER"`; leaves `last_alert` unchanged; no SNS publish |
+| **First RED** | `p_miss = 0.65`, `last_alert = None` | Sets `last_alert` (`p_miss`, `at`, `messages` for `en`/`hi`); saves trip first, then publishes `passenger["lang"]` alert to SNS |
+| **Repeat RED** | `p_miss = 0.70`, `last_alert.p_miss = 0.65` (`diff = 0.05 < 0.15`) | Keeps existing `last_alert`; suppresses duplicate SNS publish |
+| **Rise ≥ 0.15** | `p_miss = 0.65`, `last_alert.p_miss = 0.50` (`diff >= 0.15`) | Updates `last_alert` (`p_miss: 0.65`); saves trip and publishes new SNS alert |
+
+### 8.3 Approval API Test Plan (`backend/api.py`, `POST /v1/trips/{id}/approve`) — Planned, Not Run
+
+All requests below assume valid `x-demo-key` header on `POST /v1/trips/TRIP-LKO-DEL-BOM-001/approve`.
+
+| Case | Request Payload | Expected Status & Response / Behavior |
+| :--- | :--- | :--- |
+| **`confirm` missing** | `{"evaluation_id": "<current_eval_id>", "option_id": "OPT_C"}` (or `"confirm": false`) | `400 {"error": "confirm must be true"}`; trip state and `audit_log` unchanged |
+| **Stale `evaluation_id`** | `{"confirm": true, "evaluation_id": "stale-id-0000", "option_id": "OPT_C"}` | `409 {"error": "Options changed. Review them again."}` |
+| **Option not offered** | `{"confirm": true, "evaluation_id": "<current_eval_id>", "option_id": "OPT_Z"}` (or an option absent from `evaluation.ranked_options`) | `409 {"error": "Options changed. Review them again."}` |
+| **Double tap** | `{"confirm": true, "evaluation_id": "<approved_eval_id>", "option_id": "<approved_option_id>"}` (pair already in `trip["audit_log"]`) | `200 view(trip)` returned immediately; no duplicate `audit_log` entry and no re-evaluation |
+
+- **No real booking note**: Even on a successful `200` approval, `approve()` only updates `legs` (`L2` transfer and `L3` flight) in DynamoDB, appends an `audit_log` record with `mock_rebooking` and `"note": "Mock only. Verify live fare and seats before any real booking."`, and re-runs `engine.run(trip)`. No real airline, rail, or payment booking is ever executed.
