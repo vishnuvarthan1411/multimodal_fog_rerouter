@@ -1,0 +1,68 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Parameters:
+  RiskEngineUrl: {Type: String, Default: mock}
+  RiskEngineKey: {Type: String, Default: "", NoEcho: true}
+  DemoKey: {Type: String, NoEcho: true}
+  AlertEmail: {Type: String}
+Globals:
+  Function:
+    Runtime: python3.13
+    CodeUri: backend/
+    Timeout: 29
+    MemorySize: 256
+    Environment:
+      Variables:
+        TABLE_NAME: !Ref Table
+        TOPIC_ARN: !Ref Topic
+        RISK_ENGINE_URL: !Ref RiskEngineUrl
+        RISK_ENGINE_KEY: !Ref RiskEngineKey
+        DEMO_KEY: !Ref DemoKey
+Resources:
+  Table:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: pk, AttributeType: S}
+        - {AttributeName: sk, AttributeType: S}
+      KeySchema:
+        - {AttributeName: pk, KeyType: HASH}
+        - {AttributeName: sk, KeyType: RANGE}
+  Topic:
+    Type: AWS::SNS::Topic
+    Properties:
+      Subscription:
+        - {Protocol: email, Endpoint: !Ref AlertEmail}
+  Http:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins: ["*"]
+        AllowMethods: [GET, POST]
+        AllowHeaders: [content-type, x-demo-key]
+  Api:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: api.handler
+      Policies:
+        - DynamoDBCrudPolicy: {TableName: !Ref Table}
+        - SNSPublishMessagePolicy: {TopicName: !GetAtt Topic.TopicName}
+      Events:
+        Get: {Type: HttpApi, Properties: {ApiId: !Ref Http, Method: GET, Path: "/v1/trips/{id}"}}
+        Eval: {Type: HttpApi, Properties: {ApiId: !Ref Http, Method: POST, Path: "/v1/trips/{id}/evaluate"}}
+        Approve: {Type: HttpApi, Properties: {ApiId: !Ref Http, Method: POST, Path: "/v1/trips/{id}/approve"}}
+        Scenario: {Type: HttpApi, Properties: {ApiId: !Ref Http, Method: POST, Path: /v1/demo/scenario}}
+        Mock: {Type: HttpApi, Properties: {ApiId: !Ref Http, Method: POST, Path: /mock/v1/risk/evaluate}}
+  Poller:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: poller.handler
+      Policies:
+        - DynamoDBCrudPolicy: {TableName: !Ref Table}
+        - SNSPublishMessagePolicy: {TopicName: !GetAtt Topic.TopicName}
+      Events:
+        Tick: {Type: ScheduleV2, Properties: {ScheduleExpression: rate(5 minutes)}}
+Outputs:
+  ApiUrl:
+    Value: !Sub https://${Http}.execute-api.${AWS::Region}.amazonaws.com
