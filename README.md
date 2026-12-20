@@ -4,7 +4,7 @@
 Dense winter fog across North India regularly breaks train-to-flight connections, and passengers usually find out too late. **Fog Guardian** watches fog and a delayed inbound train together, estimates the chance of missing the flight, warns the passenger early, and ranks safer reroutes they can approve in one tap.
 
 **Live demo:** https://fog-guardian-web.amplify.app/
-**Demo video:** [TODO: add Google Drive / YouTube link]
+**Demo video:** https://www.youtube.com/watch?v=Kqb-pyltYcI&feature=youtu.be
 
 > This is a hackathon prototype. Train and flight status come from a **demo scenario**, not live rail or airline feeds. Rebooking is **simulated**: no ticket is bought, changed or cancelled.
 
