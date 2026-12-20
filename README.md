@@ -124,10 +124,8 @@ This repository is public. **Never commit** the model URL or key, the `DemoKey`,
 
 | Role | Name |
 |---|---|
-| Track 1: risk model and AWS | [TODO] |
-| Track 2: backend and integration | [TODO] |
-| Frontend | [TODO] |
+| Track 1: risk model and AWS | deepakviswa |
+| Track 2: backend and integration | vishnuvarthan |
+| Frontend | rakesh |
 
-## License
 
-[TODO: choose a license, for example MIT]
